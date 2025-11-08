@@ -1,121 +1,94 @@
-# Jenkins Pipeline — README
+# CI/CD pipeline — README
 
-**Цель проекта:** автоматизация процесса сборки, тестирования и деплоя приложения с помощью **Jenkins Pipeline**.  
-Этот репозиторий содержит пример `Jenkinsfile`, описывающий stages, steps и параметры для CI/CD. ⚙️
+**Цель проекта:** Внедрить автоматизированный процесс непрерывной интеграции и доставки (CI/CD) с помощью GitHub Actions для проверки, сборки и деплоя проекта. Это позволяет минимизировать ручной труд, быстрее выявлять ошибки, автоматически выполнять тесты и обеспечивать стабильный выпуск новых версий.⚙️
 
-> Jenkins Pipeline — это скриптовая DSL-конфигурация, описывающая весь жизненный цикл сборки и доставки кода: от клонирования репозитория до деплоя в прод.
+Этапы pipeline:
+1. Проверка кода при каждом новом коммите или Pull Request.
+2. Установка зависимостей.
+3. Запуск автотестов.
+4. Сборка приложения.
+5. Автоматический деплой на сервер.
 
 ---
 
-## Основные стадии пайплайна
+## Основные этапы пайплайна и триггеры
 
-| Стадия | Назначение | Основные действия |
+| Стадия | Описание | Триггеры |
 |---|---|---|
-| **Checkout** | Получение исходного кода | Клонирование Git-репозитория |
-| **Build** | Сборка приложения | Компиляция, установка зависимостей |
-| **Test** | Тестирование | Запуск unit/integration тестов |
-| **Docker Build** | Подготовка образа | Сборка и тегирование Docker-образа |
-| **Deploy** | Деплой | Развертывание на staging/production |
-| **Post Actions** | Очистка и уведомления | Slack-уведомление, отчёты, cleanup |
+| **Checkout** | Клонирование кода из репозитория | push, pull_request |
+| **Install dependencies** | Установка зависимостей (npm/pip и т.д.) | push, pull_request |
+| **Run tests** | Запуск автоматических тестов | push, pull_request |
+| **Build** | Сборка приложения | push, pull_request |
+| **Deploy** | Автоматический деплой на сервер | Только после успешного Build |
 
 ---
 
-## Пример `Jenkinsfile`
+## Пример `workflow`
 
-```groovy
-pipeline {
-    agent any
+name: CI/CD Pipeline
 
-    parameters {
-        string(name: 'BRANCH_NAME', defaultValue: 'main', description: 'Git ветка для сборки')
-        choice(name: 'DEPLOY_ENV', choices: ['staging', 'production'], description: 'Окружение деплоя')
-    }
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
 
-    stages {
-        stage('Checkout') {
-            steps {
-                git branch: "${params.BRANCH_NAME}", url: 'https://github.com/example/app-repo.git'
-            }
-        }
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
 
-        stage('Build') {
-            steps {
-                sh 'npm install'
-                sh 'npm run build'
-            }
-        }
+      - name: Install dependencies
+        run: npm install
 
-        stage('Test') {
-            steps {
-                sh 'npm test'
-            }
-        }
+      - name: Run tests
+        run: npm test
 
-        stage('Docker Build') {
-            steps {
-                sh 'docker build -t myapp:${env.BUILD_NUMBER} .'
-            }
-        }
+      - name: Build project
+        run: npm run build
 
-        stage('Deploy') {
-            when {
-                expression { params.DEPLOY_ENV != '' }
-            }
-            steps {
-                sh 'echo "Deploying to ${params.DEPLOY_ENV}..."'
-                sh './scripts/deploy.sh ${params.DEPLOY_ENV}'
-            }
-        }
-    }
+  deploy:
+    needs: build-test
+    runs-on: ubuntu-latest
+    if: ${{ success() }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
 
-    post {
-        always {
-            echo 'Pipeline завершён ✅'
-            cleanWs()
-        }
-    }
-}
-```
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          script: |
+            rsync -avz --delete ./build/ ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/var/www/html
 
 > 💡 Примечание: замените `https://github.com/example/app-repo.git` на URL вашего проекта.
 
 ---
 
-## Инструкции по запуску
+## Инструкция по добавлению секретов и запуску pipeline
 
-### 🧱 Предварительные требования
-- Установленный Jenkins (v2.300+)
-- Плагины: *Pipeline*, *Git*, *Docker Pipeline*
-- Доступ к Docker (на агенте)
+### 🧱 Откройте репозиторий на GitHub.
 
-### ▶️ Запуск пайплайна
-1. Открой Jenkins → **New Item** → выбери **Pipeline**
-2. Укажи название проекта (например, `app-ci-pipeline`)
-3. В разделе **Pipeline → Definition** выбери **Pipeline script from SCM**
-4. Тип SCM: **Git**
-5. URL: `https://github.com/<username>/jenkins-pipeline-project.git`
-6. Script Path: `pipeline/Jenkinsfile`
+### ▶️ Перейдите во вкладку Settings → Secrets and variables → Actions.
 
-После сохранения нажми **Build Now** — Jenkins выполнит все стадии по описанию в Jenkinsfile 🚀
+Добавьте новые секреты:
+**SERVER_HOST** – адрес сервера деплоя
+**SERVER_USER** – имя пользователя на сервере
+**SERVER_SSH_KEY** – приватный SSH-ключ для доступа к серверу
 
----
+### ▶️ Создайте директорию .github/workflows и поместите туда файл workflow *(например, ci.yml)*.
 
-## Настройка параметров
-
-- **BRANCH_NAME** — ветка для сборки (по умолчанию `main`)
-- **DEPLOY_ENV** — окружение для деплоя (`staging` / `production`)
-
-Пример запуска с параметрами:
-```bash
-curl -X POST JENKINS_URL/job/app-ci-pipeline/buildWithParameters   --user user:token   --data BRANCH_NAME=develop   --data DEPLOY_ENV=staging
-```
+Все действия будут автоматически запускаться при каждом push или pull_request в ветку main. 🚀
 
 ---
 
 ## Полезные ссылки
-- [Документация Jenkins Pipeline](https://www.jenkins.io/doc/book/pipeline/)
-- [Declarative Pipeline Syntax](https://www.jenkins.io/doc/book/pipeline/syntax/)
-- [Best Practices for Jenkinsfiles](https://www.jenkins.io/doc/book/pipeline/best-practices/)
+- [Методичка](https://github.com/xDesh4ka/hello-devops?tab=readme-ov-file#dry-dont-repeat-yourself)
 
 ---
 
